@@ -128,10 +128,16 @@ under CDLA Permissive 2.0, and Copyright 2024 Foursquare Labs, Inc., under the A
 Councils often send the FSA a place's details without its position (in West Northamptonshire almost half of all
 places, in Liverpool about one in seven). The FSA's search by distance leaves those places out, so "near you" and
 postcode searches never showed them. `tools/build_unplaced.py` places them: on OpenStreetMap when the place is
-tagged with its FSA id or has the same name within 600 m of its postcode's centre, else at the postcode's centre
-(from another rated place at the same postcode, else postcodes.io). Files are per postcode district, e.g.
+tagged with its FSA id or has the same name within 600 m of its postcode's centre, else on Overture Maps when a
+place there has the same name at the same postcode or within 600 m, else at the postcode's centre (from another
+rated place at the same postcode, else postcodes.io). A name match is only used when it points to one place
+(candidates within 60 m of each other count as one); two same-named places nearby, such as two branches, could be
+either, so the place goes on its postcode. The run's summary counts how many went on their postcode because of
+that and how many because nothing matched. Places with no postcode at all (mostly home businesses whose address
+is kept private) are left out, as on the FSA's own site. Files are per postcode district, e.g.
 `unplaced/NN4.json` = `{"<FHRSID>": [lat, lon, how, name, type id, type, rating, date, address 1-4, postcode,
-council, scheme, new rating pending]}` with how `"o"` (OpenStreetMap) or `"p"` (postcode centre);
+council, scheme, new rating pending]}` with how `"o"` (OpenStreetMap), `"v"` (Overture Maps) or `"p"` (postcode
+centre);
 `unplaced/index.json` lists each district's centre and radius so the app loads only the files near a search.
 
 The monthly positions run rebuilds it with OpenStreetMap (`build_positions.py --unplaced-out unplaced`); the weekly
@@ -139,6 +145,11 @@ history run refreshes the ratings (`build_unplaced.py --refresh`): known places 
 their postcode. The app merges these places into searches near a point by distance, and on a full postcode search
 also asks the FSA for everything at that postcode, so a place too new for the files still shows. Opening such a
 place loads its latest record from the FSA. Places only placed by postcode say so on their page.
+
+Every place's page has a "Pin in the wrong place? Tell us" link under the address: a `mailto:` to
+swisstophapps@gmail.com with the place's name, address, FSA number, shown position and where that position came
+from filled in. Fix reported positions on OpenStreetMap (ideally adding the `fhrs:id` tag), and the next monthly
+build picks them up.
 
 ## Rating history (`history/`)
 
@@ -169,7 +180,8 @@ without one it copies the text and link. Both are plain web features, so the web
   The API rate-limits bursts of requests from one IP address. The app sends one request per screen of results.
 - postcodes.io for postcode search, with the FSA as a fallback, and for the centres of postcodes in `unplaced/`
   (Open Government Licence; contains OS data and Royal Mail data, © Crown copyright and database right).
-- Exact positions and cuisines: OpenStreetMap (ODbL) and Overture Maps places (CDLA Permissive 2.0 and Apache 2.0),
+- Exact positions, positions for places without one, and cuisines: OpenStreetMap (ODbL) and Overture Maps places
+  (CDLA Permissive 2.0 and Apache 2.0),
   built monthly into static files, see above.
 - Map: Leaflet 1.9.4, bundled in `vendor/leaflet` (BSD-2 licence; checksums match the official release).
   The map images come from OpenStreetMap's free tile servers, which have a

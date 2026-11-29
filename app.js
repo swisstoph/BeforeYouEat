@@ -4,6 +4,7 @@
 
 // Set this to your Buy Me a Coffee / Ko-fi page. Leave empty to hide the link.
 const TIP_URL = 'https://ko-fi.com/beforeyoueat';
+const FEEDBACK_EMAIL = 'swisstophapps@gmail.com';
 
 const API = 'https://api.ratings.food.gov.uk';
 const POSTCODES_API = 'https://api.postcodes.io';
@@ -231,7 +232,7 @@ function unplacedRecord(id, r) {
     RatingValue: rating, RatingDate: date ? `${date}T00:00:00` : '',
     AddressLine1: a1, AddressLine2: a2, AddressLine3: a3, AddressLine4: a4, PostCode: pc,
     LocalAuthorityName: council, SchemeType: scheme, NewRatingPending: !!pending,
-    geocode: { latitude: String(lat), longitude: String(lon) }, placedBy: how === 'o' ? 'map' : 'postcode',
+    geocode: { latitude: String(lat), longitude: String(lon) }, placedBy: how === 'p' ? 'postcode' : 'map',
   };
 }
 
@@ -1187,6 +1188,24 @@ async function loadHistory(p) {
       so earlier ratings aren't available. A new owner usually gets a new record, so their history starts again.</p>`;
 }
 
+// "Pin in the wrong place?": an email to us with the place's details filled in.
+function wrongSpotLink(p) {
+  const pos = positionOf(p);
+  const where = { map: 'map data (OpenStreetMap or Overture Maps)', postcode: 'centre of its postcode' }[p.placedBy]
+    || (exactPos.has(String(p.FHRSID)) ? 'OpenStreetMap' : 'the council (via the FSA)');
+  const body = [
+    'Where is this place really? For example: next to the Tesco, or on the corner of High Street and Mill Lane.',
+    '', '', '---',
+    `Place: ${p.BusinessName}`,
+    `Address: ${address(p).join(', ') || 'not published'}`,
+    `FSA number: ${p.FHRSID}`,
+    isFinite(pos.lat) ? `Shown at: ${pos.lat.toFixed(5)}, ${pos.lon.toFixed(5)} (from ${where})` : 'Shown at: not on the map',
+    `${location.origin}${location.pathname}#/place/${p.FHRSID}`,
+  ].join('\n');
+  const subject = `Wrong spot: ${p.BusinessName}${p.PostCode ? ', ' + p.PostCode : ''}`;
+  return `mailto:${FEEDBACK_EMAIL}?subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(body)}`;
+}
+
 function renderDetail(p) {
   detailPlace = p;
   const r = ratingOf(p);
@@ -1233,7 +1252,8 @@ function renderDetail(p) {
 
       <dl class="facts">
         <dt>Address</dt>
-        <dd>${addr.length ? addr.map(esc).join('<br>') : 'Not published'}</dd>
+        <dd>${addr.length ? addr.map(esc).join('<br>') : 'Not published'}
+          ${addr.length ? `<br><a href="${esc(wrongSpotLink(p))}">Pin in the wrong place? Tell us</a>` : ''}</dd>
         <dt>Local authority</dt>
         <dd>${esc(p.LocalAuthorityName || 'Unknown')}
           ${p.LocalAuthorityWebSite ? `<br><a href="${esc(p.LocalAuthorityWebSite)}" target="_blank" rel="noopener">Council website</a>` : ''}

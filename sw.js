@@ -1,5 +1,5 @@
 // Bump this when you deploy changed files so phones pick up the new version.
-const VERSION = 'sotd-v46';
+const VERSION = 'sotd-v47';
 const SHELL = [
   './',
   'index.html',

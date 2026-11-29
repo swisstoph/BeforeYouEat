@@ -4,18 +4,22 @@ Councils often send the FSA a place's details but no position. The FSA's search 
 leaves those places out, so the app would never show them near you. This script places them:
 
   1. on OpenStreetMap, when the place is tagged with its FSA id or has the same name close to
-     its postcode (the same matching as build_positions.py), else
-  2. at the centre of its postcode (from another rated place at that postcode, else postcodes.io).
+     its postcode, else
+  2. on Overture Maps, when a place there has the same name at the same postcode or close to it, else
+  3. at the centre of its postcode (from another rated place at that postcode, else postcodes.io).
+
+A name match is only used when it points to one place: two same-named places nearby (say two
+branches of a chain) could be either, so the place goes on its postcode instead.
 
 and writes small static files the app merges into its results:
 
     unplaced/index.json         version, build date, stats, districts {"NN4": [lat, lon, radius_km]}
     unplaced/<DISTRICT>.json    {"<FHRSID>": [lat, lon, how, name, type id, type, rating, date,
                                               address 1-4, postcode, council, scheme, new rating pending]}
-                                how: "o" = OpenStreetMap, "p" = postcode centre (approximate)
+                                how: "o" = OpenStreetMap, "v" = Overture Maps, "p" = postcode centre (approximate)
 
 Two ways to run it (from the project root):
-    python tools/build_positions.py --unplaced-out unplaced    # monthly: OpenStreetMap + postcodes
+    python tools/build_positions.py --unplaced-out unplaced    # monthly: OpenStreetMap, Overture, postcodes
     python tools/build_unplaced.py --refresh                   # weekly: fresh ratings; known places keep
                                                                # their position, new ones go to postcodes
 """
@@ -40,6 +44,8 @@ UNPLACED_SHARE = (0.05, 0.45)  # expected share of places with no FSA position
 MIN_LOCATED = 0.85            # at least this share of them should get a position
 MAX_NAME_METRES = 600         # a postcode centre can be a few hundred metres from the shop (business parks)
 MAX_ID_METRES = 2000          # sanity limit for OpenStreetMap objects tagged with the place's FSA id
+SAME_PLACE_METRES = 60        # candidates this close together are one place mapped twice (shop and building)
+MAX_SAME_POSTCODE_METRES = 2000   # an Overture place with the same postcode can't be further than this
 
 
 # ---------- OpenStreetMap matching ----------
@@ -63,14 +69,25 @@ def osm_index(osm_rows, current_ids):
     return by_id, grid
 
 
-def match_osm(p, lat, lon, index):
-    by_id, grid = index
-    tagged = by_id.get(str(p['FHRSID']))
-    if tagged and metres(lat, lon, tagged['lat'], tagged['lon']) <= MAX_ID_METRES:
-        return tagged
-    tp = tokens(p.get('BusinessName') or '')
-    if not tp:
-        return None
+def pick(p, cands):
+    """The one place the candidates point to, as (row, 'one'), or (None, 'none' / 'many')."""
+    fsa_no = house_number(p.get('AddressLine1')) or house_number(p.get('AddressLine2'))
+    # A different house number means a different shop (e.g. another branch).
+    cands = sorted(((d, r) for d, r in cands if not (fsa_no and r.get('hn') and house_number(r['hn']) != fsa_no)),
+                   key=lambda c: c[0])
+    if not cands:
+        return None, 'none'
+    same_no = [r for d, r in cands if fsa_no and house_number(r.get('hn')) == fsa_no]
+    if len(same_no) == 1:
+        return same_no[0], 'one'
+    first = cands[0][1]
+    if all(metres(first['lat'], first['lon'], r['lat'], r['lon']) <= SAME_PLACE_METRES for _, r in cands):
+        return first, 'one'
+    return None, 'many'
+
+
+def near_named(tp, lat, lon, grid):
+    """(distance, row) for rows in the grid with a similar name within MAX_NAME_METRES."""
     ci, cj = cell(lat, lon)
     seen, cands = set(), []
     for di in (-1, 0, 1):
@@ -83,14 +100,80 @@ def match_osm(p, lat, lon, index):
                         d = metres(lat, lon, r['lat'], r['lon'])
                         if d <= MAX_NAME_METRES:
                             cands.append((d, r))
-    fsa_no = house_number(p.get('AddressLine1')) or house_number(p.get('AddressLine2'))
-    cands = [(d, r) for d, r in cands if not (fsa_no and r['hn'] and house_number(r['hn']) != fsa_no)]
-    same_no = [r for d, r in cands if fsa_no and house_number(r['hn']) == fsa_no]
-    if len(same_no) == 1:
-        return same_no[0]
-    if len(cands) == 1:
-        return cands[0][1]
-    return None   # none, or two same-named places nearby (another branch): use the postcode instead
+    return cands
+
+
+def match_osm(p, lat, lon, index):
+    by_id, grid = index
+    tagged = by_id.get(str(p['FHRSID']))
+    if tagged and metres(lat, lon, tagged['lat'], tagged['lon']) <= MAX_ID_METRES:
+        return tagged, 'one'
+    tp = tokens(p.get('BusinessName') or '')
+    return pick(p, near_named(tp, lat, lon, grid)) if tp else (None, 'none')
+
+
+# ---------- Overture Maps matching ----------
+
+def get_overture_places(cache, release, wanted_postcodes, wanted_cells):
+    """Named UK places from Overture (any kind: shops, cafés, care homes...), kept only where they could match."""
+    import duckdb   # only needed here
+    from build_cuisine import latest_overture_release
+    release = release or latest_overture_release()
+    dest = cache / f'overture_places_{release}.parquet'
+    if dest.exists():
+        print(f'Using cached {dest.name}')
+    else:
+        for old in cache.glob('overture_places_*.parquet'):
+            old.unlink()
+        print(f'Extracting UK places from Overture release {release} …')
+        con = duckdb.connect()
+        con.execute("INSTALL httpfs; LOAD httpfs; SET s3_region='us-west-2';")
+        src = f's3://overturemaps-us-west-2/release/{release}/theme=places/type=place/*.parquet'
+        tmp = dest.with_suffix('.tmp')
+        con.execute(f"""
+            COPY (
+              SELECT names."primary" AS name, addresses[1].postcode AS postcode,
+                     (bbox.ymin + bbox.ymax) / 2 AS lat, (bbox.xmin + bbox.xmax) / 2 AS lon
+              FROM read_parquet('{src}')
+              WHERE bbox.xmin BETWEEN -8.7 AND 2.1 AND bbox.ymin BETWEEN 49.8 AND 61.0
+                AND (addresses[1].country = 'GB' OR addresses[1].country IS NULL)
+                AND names."primary" IS NOT NULL
+                AND (operating_status IS NULL OR operating_status = 'open')
+            ) TO '{tmp.as_posix()}' (FORMAT parquet, COMPRESSION zstd)""")
+        tmp.rename(dest)
+    by_pc, grid, kept = defaultdict(list), defaultdict(lambda: defaultdict(list)), 0
+    cur = duckdb.connect().execute(f"SELECT name, postcode, lat, lon FROM '{dest.as_posix()}'")
+    while rows := cur.fetchmany(200_000):
+        for name, pc, lat, lon in rows:
+            pc = norm_postcode(pc)
+            c = cell(lat, lon)
+            if pc not in wanted_postcodes and c not in wanted_cells:
+                continue
+            tok = tokens(name)
+            if not tok:
+                continue
+            r = {'lat': lat, 'lon': lon, 'tok': tok, 'hn': ''}
+            kept += 1
+            if pc in wanted_postcodes:
+                by_pc[pc].append(r)
+            if c in wanted_cells:
+                for k in set(tok) | {''.join(tok)}:
+                    grid[c][k].append(r)
+    print(f'Overture Maps {release}: {kept:,} named places near places without an FSA position')
+    return release, (by_pc, grid)
+
+
+def match_overture(p, lat, lon, index):
+    by_pc, grid = index
+    tp = tokens(p.get('BusinessName') or '')
+    if not tp:
+        return None, 'none'
+    same_pc = [(metres(lat, lon, r['lat'], r['lon']), r) for r in by_pc.get(norm_postcode(p.get('PostCode')), ())
+               if similar(tp, r['tok'])]
+    same_pc = [(d, r) for d, r in same_pc if d <= MAX_SAME_POSTCODE_METRES]
+    if same_pc:
+        return pick(p, same_pc)
+    return pick(p, near_named(tp, lat, lon, grid))
 
 
 def fsa_position(p):
@@ -177,12 +260,16 @@ def record(p, lat, lon, how):
             s('LocalAuthorityName'), s('SchemeType') or 'FHRS', 1 if p.get('NewRatingPending') in (True, 'true', 'True') else 0]
 
 
-def build(places, out, osm_rows=None, cache_dir=Path('tools/.cache'), full_build=True, force=False):
-    """Write out/ for the places with no FSA position. Returns 0 on success, 1 if checks failed."""
+def build(places, out, osm_rows=None, cache_dir=Path('tools/.cache'), full_build=True, force=False,
+          overture=True, overture_release=None):
+    """Write out/ for the places with no FSA position. Returns 0 on success, 1 if checks failed.
+    With osm_rows: match on OpenStreetMap (and Overture, unless overture=False). Without: keep the
+    published positions and put new places on their postcode."""
     out = Path(out)
     previous, prev_stats = read_previous(out)
     unplaced = [p for p in places if not fsa_position(p) and district(p.get('PostCode'))]
-    stats = {'places': len(places), 'unplaced': len(unplaced), 'osm': 0, 'kept': 0, 'postcode': 0, 'none': 0}
+    stats = {'places': len(places), 'unplaced': len(unplaced), 'osm': 0, 'overture': 0, 'kept': 0, 'postcode': 0,
+             'none': 0, 'postcode_many': 0, 'postcode_no_match': 0}
 
     index = osm_index(osm_rows, {str(p['FHRSID']) for p in places}) if osm_rows is not None else None
     need_centre = set()
@@ -191,15 +278,31 @@ def build(places, out, osm_rows=None, cache_dir=Path('tools/.cache'), full_build
             need_centre.add(norm_postcode(p.get('PostCode')))
     centres = postcode_centres(places, need_centre, cache_dir / 'postcode_centres.json' if cache_dir else None)
 
+    ov_index, release = None, None
+    if index is not None and overture:
+        wanted_cells = {(ci + di, cj + dj) for la, lo in centres.values() for ci, cj in [cell(la, lo)]
+                        for di in (-1, 0, 1) for dj in (-1, 0, 1)}
+        try:
+            release, ov_index = get_overture_places(cache_dir, overture_release, set(centres), wanted_cells)
+        except Exception as e:   # Overture is a bonus: carry on with OpenStreetMap and postcodes
+            print(f'Overture Maps not used: {e}')
+
     files = defaultdict(dict)
     for p in unplaced:
         fid = str(p['FHRSID'])
         pos = None
         centre = centres.get(norm_postcode(p.get('PostCode')))
-        if index is not None:
-            r = match_osm(p, centre[0], centre[1], index) if centre else None
+        if index is not None and centre:
+            r, why = match_osm(p, centre[0], centre[1], index)
             if r and in_uk(r['lat'], r['lon']):
                 pos, stats['osm'] = (r['lat'], r['lon'], 'o'), stats['osm'] + 1
+            if not pos and ov_index is not None:
+                r, why2 = match_overture(p, centre[0], centre[1], ov_index)
+                if r and in_uk(r['lat'], r['lon']):
+                    pos, stats['overture'] = (r['lat'], r['lon'], 'v'), stats['overture'] + 1
+                why = 'many' if 'many' in (why, why2) else why2
+            if not pos:
+                stats['postcode_many' if why == 'many' else 'postcode_no_match'] += 1
         elif fid in previous:
             pos, stats['kept'] = previous[fid], stats['kept'] + 1
         if not pos and centre and in_uk(*centre):
@@ -211,8 +314,11 @@ def build(places, out, osm_rows=None, cache_dir=Path('tools/.cache'), full_build
 
     located = stats['unplaced'] - stats['none']
     summary = (f'{stats["places"]:,} places | {stats["unplaced"]:,} without an FSA position | placed {located:,} '
-               f'({stats["osm"]:,} OpenStreetMap, {stats["kept"]:,} kept, {stats["postcode"]:,} postcode centre) | '
-               f'{stats["none"]:,} not placed | {len(files):,} districts')
+               f'({stats["osm"]:,} OpenStreetMap, {stats["overture"]:,} Overture, {stats["kept"]:,} kept, '
+               f'{stats["postcode"]:,} postcode centre) | {stats["none"]:,} not placed | {len(files):,} districts')
+    if index is not None:
+        summary += (f' | on the postcode because of two or more same-named places nearby: {stats["postcode_many"]:,}, '
+                    f'no match found: {stats["postcode_no_match"]:,}')
     print(summary)
 
     problems = []
@@ -249,7 +355,9 @@ def build(places, out, osm_rows=None, cache_dir=Path('tools/.cache'), full_build
         'version': dt.datetime.now(dt.timezone.utc).strftime('%Y%m%d%H%M'),
         'built': dt.datetime.now(dt.timezone.utc).isoformat(timespec='seconds'),
         'licence': 'Ratings: Food Standards Agency, Open Government Licence. '
-                   'Positions © OpenStreetMap contributors (ODbL 1.0) and postcodes.io (OGL; contains OS and Royal Mail data).',
+                   'Positions © OpenStreetMap contributors (ODbL 1.0), Overture Maps (CDLA Permissive 2.0 and Apache 2.0) '
+                   'and postcodes.io (OGL; contains OS and Royal Mail data).',
+        'overture_release': release,
         'stats': {**stats, 'placed': located},
         'districts': districts,
     })
@@ -277,6 +385,8 @@ def main():
     ap.add_argument('--region', action='append', help='FSA region name to include (for testing)')
     ap.add_argument('--refresh', action='store_true', help='no OpenStreetMap: keep known positions, place new ones by postcode')
     ap.add_argument('--osm', help='Geofabrik .osm.pbf URL or path, to match on OpenStreetMap (slow for the whole UK)')
+    ap.add_argument('--no-overture', action='store_true', help="with --osm: don't also match on Overture Maps")
+    ap.add_argument('--overture-release', help='Overture release, e.g. 2026-09-23.1 (default: the latest)')
     ap.add_argument('--force', action='store_true', help='publish even if the sanity checks fail')
     args = ap.parse_args()
     if not args.refresh and not args.osm:
@@ -288,7 +398,8 @@ def main():
     if args.osm:
         from build_positions import get_osm_file, read_osm
         osm_rows = read_osm(get_osm_file(args.osm, cache))
-    return build(places, args.out, osm_rows, cache, full_build=not args.region, force=args.force)
+    return build(places, args.out, osm_rows, cache, full_build=not args.region, force=args.force,
+                 overture=not args.no_overture, overture_release=args.overture_release)
 
 
 if __name__ == '__main__':
