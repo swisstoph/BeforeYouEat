@@ -1,17 +1,17 @@
 {
- "version": "202611021138",
- "built": "2026-11-02T11:38:46+00:00",
+ "version": "202611291324",
+ "built": "2026-11-29T13:24:21+00:00",
  "osm": "https://download.geofabrik.de/europe/united-kingdom-latest.osm.pbf",
  "regions": [
   "United Kingdom"
  ],
  "licence": "Positions \u00a9 OpenStreetMap contributors, ODbL 1.0. https://www.openstreetmap.org/copyright",
  "stats": {
-  "places": 455760,
-  "exact": 204213,
-  "id": 146163,
-  "name": 58050,
-  "districts": 2782
+  "places": 455668,
+  "exact": 205631,
+  "id": 148937,
+  "name": 56694,
+  "districts": 2783
  },
  "districts": [
   "AB10",
@@ -1960,6 +1960,7 @@
   "PL13",
   "PL14",
   "PL15",
+  "PL16",
   "PL17",
   "PL18",
   "PL19",

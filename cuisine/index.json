@@ -1,59 +1,59 @@
 {
- "version": "202611021139",
- "built": "2026-11-02T11:39:25+00:00",
+ "version": "202611291324",
+ "built": "2026-11-29T13:24:54+00:00",
  "note": "Cuisine of FSA places. Each entry is [cuisine, source]; source is osm, overture or name.",
- "overture_release": "2026-10-21.0",
+ "overture_release": "2026-11-18.0",
  "licence": [
   "Cuisine data from OpenStreetMap \u00a9 OpenStreetMap contributors, ODbL 1.0. https://www.openstreetmap.org/copyright",
   "Cuisine data from Overture Maps (https://overturemaps.org): data from Meta and Microsoft under CDLA Permissive 2.0; Copyright 2024 Foursquare Labs, Inc., Apache 2.0."
  ],
- "places_with_cuisine": 138306,
+ "places_with_cuisine": 138358,
  "by_source": {
-  "overture": 59660,
-  "name": 26131,
-  "osm": 52515
+  "overture": 59022,
+  "name": 26396,
+  "osm": 52940
  },
  "coverage_by_business_type": {
   "Restaurant/Cafe/Canteen": {
-   "places": 134967,
-   "with_cuisine": 80962,
+   "places": 134390,
+   "with_cuisine": 80584,
    "share": 0.6,
    "by_source": {
-    "osm": 28075,
-    "overture": 37615,
-    "name": 15272
+    "osm": 28159,
+    "overture": 37066,
+    "name": 15359
    }
   },
   "Retailers - other": {
-   "places": 104283,
-   "with_cuisine": 1797,
+   "places": 104618,
+   "with_cuisine": 1818,
    "share": 0.017,
    "by_source": {
-    "osm": 1797
+    "osm": 1818
    }
   },
   "Takeaway/sandwich shop": {
-   "places": 60435,
-   "with_cuisine": 44862,
+   "places": 60365,
+   "with_cuisine": 44766,
    "share": 0.742,
    "by_source": {
-    "osm": 19922,
-    "overture": 17695,
-    "name": 7245
+    "osm": 20077,
+    "overture": 17427,
+    "name": 7262
    }
   },
   "Pub/bar/nightclub": {
-   "places": 50007,
-   "with_cuisine": 2810,
-   "share": 0.056,
+   "places": 49886,
+   "with_cuisine": 2819,
+   "share": 0.057,
    "by_source": {
-    "osm": 978,
-    "overture": 1438,
+    "osm": 996,
+    "overture": 1429,
     "name": 394
    }
   },
   "Hospitals/Childcare/Caring Premises": {
-   "places": 39460,
+   "places": 39388,
    "with_cuisine": 15,
    "share": 0.0,
    "by_source": {
@@ -61,67 +61,67 @@
    }
   },
   "School/college/university": {
-   "places": 35556,
-   "with_cuisine": 13,
+   "places": 35557,
+   "with_cuisine": 12,
    "share": 0.0,
    "by_source": {
-    "osm": 13
+    "osm": 12
    }
   },
   "Other catering premises": {
-   "places": 30254,
-   "with_cuisine": 5045,
-   "share": 0.167,
+   "places": 31314,
+   "with_cuisine": 5496,
+   "share": 0.176,
    "by_source": {
-    "osm": 1271,
-    "overture": 2262,
-    "name": 1512
+    "osm": 1423,
+    "overture": 2458,
+    "name": 1615
    }
   },
   "Retailers - supermarkets/hypermarkets": {
-   "places": 15825,
-   "with_cuisine": 68,
+   "places": 15848,
+   "with_cuisine": 67,
    "share": 0.004,
    "by_source": {
-    "osm": 68
+    "osm": 67
    }
   },
   "Hotel/bed & breakfast/guest house": {
-   "places": 13668,
-   "with_cuisine": 76,
+   "places": 13608,
+   "with_cuisine": 75,
    "share": 0.006,
    "by_source": {
-    "osm": 76
+    "osm": 75
    }
   },
   "Mobile caterer": {
-   "places": 10158,
-   "with_cuisine": 2501,
-   "share": 0.246,
+   "places": 10310,
+   "with_cuisine": 2551,
+   "share": 0.247,
    "by_source": {
     "osm": 143,
-    "overture": 650,
-    "name": 1708
+    "overture": 642,
+    "name": 1766
    }
   },
   "Manufacturers/packers": {
-   "places": 7985,
-   "with_cuisine": 131,
+   "places": 8043,
+   "with_cuisine": 130,
    "share": 0.016,
    "by_source": {
-    "osm": 131
+    "osm": 130
    }
   },
   "Distributors/Transporters": {
-   "places": 3856,
-   "with_cuisine": 19,
+   "places": 3870,
+   "with_cuisine": 18,
    "share": 0.005,
    "by_source": {
-    "osm": 19
+    "osm": 18
    }
   },
   "Farmers/growers": {
-   "places": 1798,
+   "places": 1825,
    "with_cuisine": 2,
    "share": 0.001,
    "by_source": {
@@ -129,7 +129,7 @@
    }
   },
   "Importers/Exporters": {
-   "places": 618,
+   "places": 636,
    "with_cuisine": 5,
    "share": 0.008,
    "by_source": {
@@ -138,46 +138,46 @@
   }
  },
  "top_cuisines": {
-  "coffee_shop": 24784,
-  "cafe": 14511,
-  "pizza": 11773,
-  "indian": 10932,
-  "chinese": 10688,
-  "fish_and_chips": 9696,
-  "burger": 6151,
-  "sandwich": 5727,
-  "bakery": 4779,
-  "chicken": 4662,
-  "italian": 3964,
-  "kebab": 2827,
-  "british": 2085,
-  "thai": 1929,
-  "sandwich_shop": 1496,
-  "asian": 1318,
-  "tea_room": 1225,
-  "turkish": 1219,
-  "sushi": 1210,
-  "dessert_shop": 1065,
-  "japanese": 1045,
-  "doner_kebab": 967,
-  "ice_cream": 886,
-  "greek": 877,
-  "dessert": 734,
-  "seafood": 701,
-  "caribbean": 701,
-  "mediterranean": 683,
-  "breakfast": 670,
-  "mexican": 628,
-  "delicatessen": 612,
-  "portuguese": 598,
-  "french": 564,
-  "korean": 512,
-  "regional": 486,
-  "cake": 483,
-  "american": 481,
-  "irish_pub": 475,
-  "ice_cream_shop": 465,
-  "lebanese": 455
+  "coffee_shop": 24935,
+  "cafe": 14419,
+  "pizza": 11781,
+  "indian": 10925,
+  "chinese": 10674,
+  "fish_and_chips": 9684,
+  "burger": 6182,
+  "sandwich": 5783,
+  "bakery": 4821,
+  "chicken": 4683,
+  "italian": 3946,
+  "kebab": 2864,
+  "british": 2104,
+  "thai": 1941,
+  "sandwich_shop": 1462,
+  "asian": 1316,
+  "tea_room": 1221,
+  "turkish": 1218,
+  "sushi": 1211,
+  "dessert_shop": 1067,
+  "japanese": 1050,
+  "doner_kebab": 966,
+  "ice_cream": 896,
+  "greek": 873,
+  "dessert": 725,
+  "mediterranean": 698,
+  "caribbean": 689,
+  "seafood": 680,
+  "breakfast": 676,
+  "mexican": 623,
+  "delicatessen": 615,
+  "portuguese": 596,
+  "french": 568,
+  "korean": 509,
+  "regional": 489,
+  "cake": 487,
+  "irish_pub": 482,
+  "american": 476,
+  "ice_cream_shop": 474,
+  "lebanese": 452
  },
  "districts": [
   "AB10",
