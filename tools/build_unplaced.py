@@ -5,8 +5,9 @@ leaves those places out, so the app would never show them near you. This script 
 
   1. on OpenStreetMap, when the place is tagged with its FSA id or has the same name close to
      its postcode, else
-  2. on Overture Maps, when a place there has the same name at the same postcode or close to it, else
-  3. at the centre of its postcode (from another rated place at that postcode, else postcodes.io).
+  2. on the OpenStreetMap building with its house number and street ("134 East End Road"), else
+  3. on Overture Maps, when a place there has the same name at the same postcode or close to it, else
+  4. at the centre of its postcode (from another rated place at that postcode, else postcodes.io).
 
 A name match is only used when it points to one place: two same-named places nearby (say two
 branches of a chain) could be either, so the place goes on its postcode instead.
@@ -16,7 +17,8 @@ and writes small static files the app merges into its results:
     unplaced/index.json         version, build date, stats, districts {"NN4": [lat, lon, radius_km]}
     unplaced/<DISTRICT>.json    {"<FHRSID>": [lat, lon, how, name, type id, type, rating, date,
                                               address 1-4, postcode, council, scheme, new rating pending]}
-                                how: "o" = OpenStreetMap, "v" = Overture Maps, "p" = postcode centre (approximate)
+                                how: "o" = OpenStreetMap, "a" = OpenStreetMap address, "v" = Overture Maps,
+                                     "p" = postcode centre (approximate)
 
 Two ways to run it (from the project root):
     python tools/build_positions.py --unplaced-out unplaced    # monthly: OpenStreetMap, Overture, postcodes
@@ -27,9 +29,11 @@ import argparse
 import datetime as dt
 import json
 import math
+import re
 import shutil
 import sys
 import time
+import unicodedata
 import urllib.request
 from collections import defaultdict
 from pathlib import Path
@@ -110,6 +114,73 @@ def match_osm(p, lat, lon, index):
         return tagged, 'one'
     tp = tokens(p.get('BusinessName') or '')
     return pick(p, near_named(tp, lat, lon, grid)) if tp else (None, 'none')
+
+
+# ---------- Address matching (OpenStreetMap house numbers) ----------
+# OpenStreetMap often has a building's house number and street even where the shop itself isn't
+# mapped. "134 East End Road" at a postcode can then be matched to that building.
+
+STREET_WORDS = {'rd': 'road', 'st': 'street', 'ave': 'avenue', 'av': 'avenue', 'ln': 'lane', 'dr': 'drive',
+                'cres': 'crescent', 'pl': 'place', 'sq': 'square', 'gdns': 'gardens', 'ct': 'court', 'ter': 'terrace',
+                'terr': 'terrace', 'pde': 'parade', 'hwy': 'highway', 'gr': 'grove', 'cl': 'close', 'bvd': 'boulevard'}
+ADDRESS = re.compile(r'^\s*(\d+)\s*([a-z])?(?:\s*[-/&]\s*\d+[a-z]?)?\s*,?\s+([a-z][a-z .\'-]+)$', re.I)
+
+
+def street_key(s):
+    words = re.sub(r"[^a-z ]+", ' ', unicodedata.normalize('NFKD', s or '').encode('ascii', 'ignore').decode().lower()).split()
+    return ' '.join(STREET_WORDS.get(w, w) for w in words if w != 'the')
+
+
+def fsa_address(p):
+    """(house number, letter, street key) from the FSA address lines, e.g. ('134', 'b', 'east end road')."""
+    for k in ('AddressLine1', 'AddressLine2', 'AddressLine3'):
+        m = ADDRESS.match(p.get(k) or '')
+        if m and len(m.group(3)) >= 4:
+            return m.group(1), (m.group(2) or '').lower(), street_key(m.group(3))
+    return None
+
+
+def read_osm_addresses(path, wanted_cells):
+    """{(street key, house number): [rows]} for OpenStreetMap objects with a house number near the wanted places."""
+    import osmium
+    found, n = defaultdict(list), 0
+    fp = osmium.FileProcessor(str(path)).with_locations().with_filter(osmium.filter.KeyFilter('addr:housenumber'))
+    for obj in fp:
+        t = obj.tags
+        street = t.get('addr:street') or t.get('addr:place')
+        m = re.match(r'\s*(\d+)\s*([a-z])?', t.get('addr:housenumber', ''), re.I)
+        if not street or not m:
+            continue
+        if obj.is_node():
+            lat, lon = obj.location.lat, obj.location.lon
+        elif obj.is_way():
+            pts = [x.location for x in obj.nodes if x.location.valid()]
+            if not pts:
+                continue
+            lat, lon = sum(x.lat for x in pts) / len(pts), sum(x.lon for x in pts) / len(pts)
+        else:
+            continue
+        if cell(lat, lon) not in wanted_cells:
+            continue
+        found[(street_key(street), m.group(1))].append(
+            {'lat': lat, 'lon': lon, 'letter': (m.group(2) or '').lower(), 'pc': norm_postcode(t.get('addr:postcode'))})
+        n += 1
+    print(f'OpenStreetMap addresses: {n:,} house numbers near places without an FSA position')
+    return found
+
+
+def match_address(p, lat, lon, index):
+    a = fsa_address(p)
+    if not a:
+        return None, 'none'
+    number, letter, street = a
+    pc = norm_postcode(p.get('PostCode'))
+    cands = [r for r in index.get((street, number), ())
+             if (r['pc'] == pc or metres(lat, lon, r['lat'], r['lon']) <= MAX_NAME_METRES)]
+    if letter:   # 134B: the B building if there is one, else the 134 building
+        exact = [r for r in cands if r['letter'] == letter]
+        cands = exact or [r for r in cands if not r['letter']]
+    return pick({}, [(metres(lat, lon, r['lat'], r['lon']), r) for r in cands])
 
 
 # ---------- Overture Maps matching ----------
@@ -261,14 +332,14 @@ def record(p, lat, lon, how):
 
 
 def build(places, out, osm_rows=None, cache_dir=Path('tools/.cache'), full_build=True, force=False,
-          overture=True, overture_release=None):
+          overture=True, overture_release=None, osm_path=None):
     """Write out/ for the places with no FSA position. Returns 0 on success, 1 if checks failed.
     With osm_rows: match on OpenStreetMap (and Overture, unless overture=False). Without: keep the
     published positions and put new places on their postcode."""
     out = Path(out)
     previous, prev_stats = read_previous(out)
     unplaced = [p for p in places if not fsa_position(p) and district(p.get('PostCode'))]
-    stats = {'places': len(places), 'unplaced': len(unplaced), 'osm': 0, 'overture': 0, 'kept': 0, 'postcode': 0,
+    stats = {'places': len(places), 'unplaced': len(unplaced), 'osm': 0, 'address': 0, 'overture': 0, 'kept': 0, 'postcode': 0,
              'none': 0, 'postcode_many': 0, 'postcode_no_match': 0}
 
     index = osm_index(osm_rows, {str(p['FHRSID']) for p in places}) if osm_rows is not None else None
@@ -278,10 +349,12 @@ def build(places, out, osm_rows=None, cache_dir=Path('tools/.cache'), full_build
             need_centre.add(norm_postcode(p.get('PostCode')))
     centres = postcode_centres(places, need_centre, cache_dir / 'postcode_centres.json' if cache_dir else None)
 
-    ov_index, release = None, None
+    ov_index, release, addr_index = None, None, None
+    wanted_cells = {(ci + di, cj + dj) for la, lo in centres.values() for ci, cj in [cell(la, lo)]
+                    for di in (-1, 0, 1) for dj in (-1, 0, 1)}
+    if index is not None and osm_path:
+        addr_index = read_osm_addresses(osm_path, wanted_cells)
     if index is not None and overture:
-        wanted_cells = {(ci + di, cj + dj) for la, lo in centres.values() for ci, cj in [cell(la, lo)]
-                        for di in (-1, 0, 1) for dj in (-1, 0, 1)}
         try:
             release, ov_index = get_overture_places(cache_dir, overture_release, set(centres), wanted_cells)
         except Exception as e:   # Overture is a bonus: carry on with OpenStreetMap and postcodes
@@ -296,11 +369,16 @@ def build(places, out, osm_rows=None, cache_dir=Path('tools/.cache'), full_build
             r, why = match_osm(p, centre[0], centre[1], index)
             if r and in_uk(r['lat'], r['lon']):
                 pos, stats['osm'] = (r['lat'], r['lon'], 'o'), stats['osm'] + 1
+            if not pos and addr_index is not None:
+                r, why_a = match_address(p, centre[0], centre[1], addr_index)
+                if r and in_uk(r['lat'], r['lon']):
+                    pos, stats['address'] = (r['lat'], r['lon'], 'a'), stats['address'] + 1
+                why = 'many' if 'many' in (why, why_a) else why
             if not pos and ov_index is not None:
                 r, why2 = match_overture(p, centre[0], centre[1], ov_index)
                 if r and in_uk(r['lat'], r['lon']):
                     pos, stats['overture'] = (r['lat'], r['lon'], 'v'), stats['overture'] + 1
-                why = 'many' if 'many' in (why, why2) else why2
+                why = 'many' if 'many' in (why, why2) else why
             if not pos:
                 stats['postcode_many' if why == 'many' else 'postcode_no_match'] += 1
         elif fid in previous:
@@ -314,7 +392,7 @@ def build(places, out, osm_rows=None, cache_dir=Path('tools/.cache'), full_build
 
     located = stats['unplaced'] - stats['none']
     summary = (f'{stats["places"]:,} places | {stats["unplaced"]:,} without an FSA position | placed {located:,} '
-               f'({stats["osm"]:,} OpenStreetMap, {stats["overture"]:,} Overture, {stats["kept"]:,} kept, '
+               f'({stats["osm"]:,} OpenStreetMap, {stats["address"]:,} by address, {stats["overture"]:,} Overture, {stats["kept"]:,} kept, '
                f'{stats["postcode"]:,} postcode centre) | {stats["none"]:,} not placed | {len(files):,} districts')
     if index is not None:
         summary += (f' | on the postcode because of two or more same-named places nearby: {stats["postcode_many"]:,}, '
@@ -386,6 +464,7 @@ def main():
     ap.add_argument('--refresh', action='store_true', help='no OpenStreetMap: keep known positions, place new ones by postcode')
     ap.add_argument('--osm', help='Geofabrik .osm.pbf URL or path, to match on OpenStreetMap (slow for the whole UK)')
     ap.add_argument('--no-overture', action='store_true', help="with --osm: don't also match on Overture Maps")
+    ap.add_argument('--no-addresses', action='store_true', help="with --osm: don't also match by house number and street")
     ap.add_argument('--overture-release', help='Overture release, e.g. 2026-09-23.1 (default: the latest)')
     ap.add_argument('--force', action='store_true', help='publish even if the sanity checks fail')
     args = ap.parse_args()
@@ -397,9 +476,11 @@ def main():
     osm_rows = None
     if args.osm:
         from build_positions import get_osm_file, read_osm
-        osm_rows = read_osm(get_osm_file(args.osm, cache))
+        osm_path = get_osm_file(args.osm, cache)
+        osm_rows = read_osm(osm_path)
     return build(places, args.out, osm_rows, cache, full_build=not args.region, force=args.force,
-                 overture=not args.no_overture, overture_release=args.overture_release)
+                 overture=not args.no_overture, overture_release=args.overture_release,
+                 osm_path=osm_path if args.osm and not args.no_addresses else None)
 
 
 if __name__ == '__main__':

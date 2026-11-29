@@ -128,7 +128,9 @@ under CDLA Permissive 2.0, and Copyright 2024 Foursquare Labs, Inc., under the A
 Councils often send the FSA a place's details without its position (in West Northamptonshire almost half of all
 places, in Liverpool about one in seven). The FSA's search by distance leaves those places out, so "near you" and
 postcode searches never showed them. `tools/build_unplaced.py` places them: on OpenStreetMap when the place is
-tagged with its FSA id or has the same name within 600 m of its postcode's centre, else on Overture Maps when a
+tagged with its FSA id or has the same name within 600 m of its postcode's centre, else on the OpenStreetMap
+building with the same house number and street near the postcode ("134B East End Road" matches 134B, else 134),
+else on Overture Maps when a
 place there has the same name at the same postcode or within 600 m, else at the postcode's centre (from another
 rated place at the same postcode, else postcodes.io). A name match is only used when it points to one place
 (candidates within 60 m of each other count as one); two same-named places nearby, such as two branches, could be
@@ -136,8 +138,8 @@ either, so the place goes on its postcode. The run's summary counts how many wen
 that and how many because nothing matched. Places with no postcode at all (mostly home businesses whose address
 is kept private) are left out, as on the FSA's own site. Files are per postcode district, e.g.
 `unplaced/NN4.json` = `{"<FHRSID>": [lat, lon, how, name, type id, type, rating, date, address 1-4, postcode,
-council, scheme, new rating pending]}` with how `"o"` (OpenStreetMap), `"v"` (Overture Maps) or `"p"` (postcode
-centre);
+council, scheme, new rating pending]}` with how `"o"` (OpenStreetMap), `"a"` (OpenStreetMap address), `"v"`
+(Overture Maps) or `"p"` (postcode centre);
 `unplaced/index.json` lists each district's centre and radius so the app loads only the files near a search.
 
 The monthly positions run rebuilds it with OpenStreetMap (`build_positions.py --unplaced-out unplaced`); the weekly

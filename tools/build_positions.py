@@ -237,7 +237,8 @@ def main():
     if args.unplaced_out:
         from build_unplaced import build as build_unplaced
         unplaced_rc = build_unplaced(places, args.unplaced_out, osm_rows, cache,
-                                     full_build=not args.region, force=args.force)
+                                     full_build=not args.region, force=args.force,
+                                     osm_path=osm_path)
 
     files = defaultdict(dict)
     cuisines = defaultdict(dict)                                   # district -> {FHRSID: "italian;pizza"}
