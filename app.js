@@ -123,13 +123,18 @@ function inspectionDate(p, style = 'short') {
   return d.toLocaleDateString('en-GB', { day: 'numeric', month: style, year: 'numeric' });
 }
 
+function metresBetween(a, b) {
+  const R = 6371000, rad = Math.PI / 180;
+  const dLat = (b.lat - a.lat) * rad, dLon = (b.lon - a.lon) * rad;
+  const h = Math.sin(dLat / 2) ** 2 + Math.cos(a.lat * rad) * Math.cos(b.lat * rad) * Math.sin(dLon / 2) ** 2;
+  return 2 * R * Math.asin(Math.sqrt(h));
+}
+
+const hasPosition = p => isFinite(parseFloat(p?.geocode?.latitude)) && isFinite(parseFloat(p?.geocode?.longitude));
+
 function distanceMetres(p, origin) {
-  const lat = parseFloat(p.geocode?.latitude), lon = parseFloat(p.geocode?.longitude);
-  if (origin && isFinite(lat) && isFinite(lon)) {
-    const R = 6371000, rad = Math.PI / 180;
-    const dLat = (lat - origin.lat) * rad, dLon = (lon - origin.lon) * rad;
-    const a = Math.sin(dLat / 2) ** 2 + Math.cos(origin.lat * rad) * Math.cos(lat * rad) * Math.sin(dLon / 2) ** 2;
-    return 2 * R * Math.asin(Math.sqrt(a));
+  if (origin && hasPosition(p)) {
+    return metresBetween(origin, { lat: parseFloat(p.geocode.latitude), lon: parseFloat(p.geocode.longitude) });
   }
   return typeof p.Distance === 'number' ? p.Distance * 1609.344 : null; // API distance is in miles
 }
@@ -195,10 +200,113 @@ async function api(path, params = {}) {
 const places = new Map(store.get('places', []).map(p => [String(p.FHRSID), p]));
 
 function rememberPlaces(list) {
-  for (const p of list) { places.delete(String(p.FHRSID)); places.set(String(p.FHRSID), p); }
+  for (const p of list) { keepPosition(p); places.delete(String(p.FHRSID)); places.set(String(p.FHRSID), p); }
   while (places.size > CACHE_MAX_PLACES) places.delete(places.keys().next().value);
   store.set('places', [...places.values()]);
   if (list.map(p => updateSaved(p)).some(Boolean)) writeSaved();
+}
+
+/* ---------- Places the FSA publishes without a position ----------
+   Councils often leave out a place's position, and the FSA's search by distance then skips the
+   place. tools/build_unplaced.py places them (on OpenStreetMap, else at their postcode's centre)
+   into unplaced/<DISTRICT>.json, refreshed weekly; results near a point merge them in by distance.
+   A place placed this way has placedBy 'map' or 'postcode'. */
+
+const unplaced = new Map();                 // FHRSID -> record
+const unplacedByDistrict = new Map();       // district -> Promise of [records]
+let unplacedIndex = null;                   // Promise of { version, districts: Map(district -> [lat, lon, radius km]) }
+
+function getUnplacedIndex() {
+  unplacedIndex ??= fetch('unplaced/index.json', { cache: 'no-cache' })
+    .then(res => (res.ok ? res.json() : null))
+    .then(ix => (ix ? { version: ix.version, districts: new Map(Object.entries(ix.districts || {})) } : null))
+    .catch(() => { unplacedIndex = null; return null; });   // try again next time
+  return unplacedIndex;
+}
+
+function unplacedRecord(id, r) {
+  const [lat, lon, how, name, typeId, type, rating, date, a1, a2, a3, a4, pc, council, scheme, pending] = r;
+  return {
+    FHRSID: Number(id), BusinessName: name, BusinessTypeID: typeId, BusinessType: type,
+    RatingValue: rating, RatingDate: date ? `${date}T00:00:00` : '',
+    AddressLine1: a1, AddressLine2: a2, AddressLine3: a3, AddressLine4: a4, PostCode: pc,
+    LocalAuthorityName: council, SchemeType: scheme, NewRatingPending: !!pending,
+    geocode: { latitude: String(lat), longitude: String(lon) }, placedBy: how === 'o' ? 'map' : 'postcode',
+  };
+}
+
+function loadUnplacedDistrict(d, version) {
+  if (!unplacedByDistrict.has(d)) {
+    unplacedByDistrict.set(d, fetch(`unplaced/${d}.json?v=${version}`)
+      .then(res => (res.ok ? res.json() : {}))
+      .then(entries => Object.entries(entries).map(([id, r]) => {
+        const p = unplacedRecord(id, r);
+        unplaced.set(id, p);
+        return p;
+      }))
+      .catch(() => { unplacedByDistrict.delete(d); return []; }));   // try again next time
+  }
+  return unplacedByDistrict.get(d);
+}
+
+// Unplaced places within `metres` of `origin`, nearest first.
+async function unplacedNear(origin, metres) {
+  const ix = await getUnplacedIndex();
+  if (!ix || !origin) return [];
+  const wanted = [...ix.districts].filter(([, [lat, lon, km]]) => metresBetween(origin, { lat, lon }) - km * 1000 <= metres);
+  const found = await Promise.all(wanted.map(([d]) => loadUnplacedDistrict(d, ix.version)));
+  return found.flat().filter(p => distanceMetres(p, origin) <= metres)
+    .sort((a, b) => distanceMetres(a, origin) - distanceMetres(b, origin));
+}
+
+// A fresh FSA record for a place we placed ourselves has no position again: keep ours.
+function keepPosition(fresh) {
+  if (!fresh || hasPosition(fresh)) return fresh;
+  const id = String(fresh.FHRSID);
+  const old = [unplaced.get(id), places.get(id), savedEntry(id)?.p].find(hasPosition);
+  if (old) { fresh.geocode = { ...old.geocode }; fresh.placedBy = old.placedBy || 'postcode'; }
+  return fresh;
+}
+
+// For a full postcode search: ask the FSA for everything at that postcode, so places with no
+// position (and ones too new for the weekly files) still show, at the postcode's centre.
+async function placesAtPostcode(q) {
+  const pc = q.postcode.replace(/\s+/g, '');
+  const ix = await getUnplacedIndex();
+  const d = districtOf(q.postcode);
+  if (ix?.districts.has(d)) await loadUnplacedDistrict(d, ix.version);
+  const data = await api('/Establishments', { address: q.postcode, pageSize: 100 });
+  const found = new Map();
+  for (const p of data.establishments || []) {
+    if (hasPosition(p) || (p.PostCode || '').toUpperCase().replace(/\s+/g, '') !== pc) continue;
+    keepPosition(p);
+    if (!hasPosition(p)) { p.geocode = { latitude: String(q.lat), longitude: String(q.lon) }; p.placedBy = 'postcode'; }
+    delete p.Distance;
+    found.set(String(p.FHRSID), p);
+  }
+  return found;
+}
+
+const nameMatches = (p, q) => String(p.BusinessName || '').toLowerCase().includes(q.trim().toLowerCase());
+
+// Add the unplaced places that belong on this page of a search near a point: those no further
+// away than the page's last place (or anywhere within range on the last page).
+async function withUnplaced(list, last) {
+  const q = state.query, origin = state.origin;
+  const range = MAX_DISTANCE_MILES * 1609.344;
+  const furthest = list.length && origin ? distanceMetres(list[list.length - 1], origin) : range;
+  list = list.filter(p => !state.ids.has(String(p.FHRSID)));   // the FSA's pages can overlap
+  for (const p of list) state.ids.add(String(p.FHRSID));
+  if (!origin) return list;
+  const limit = last ? range : Math.min(furthest ?? range, range);
+  let pool = [];
+  try { pool = await unplacedNear(origin, limit); } catch { /* the files are a bonus */ }
+  const byId = new Map(pool.map(p => [String(p.FHRSID), p]));
+  for (const [id, p] of state.livePool || []) if (distanceMetres(p, origin) <= limit) byId.set(id, p);   // live beats weekly
+  const extra = [...byId].filter(([id, p]) => !state.ids.has(id) && (q.kind !== 'name' || nameMatches(p, q.q))).map(([, p]) => p);
+  if (!extra.length) return list;
+  for (const p of extra) state.ids.add(String(p.FHRSID));
+  return [...list, ...extra].sort((a, b) => (distanceMetres(a, origin) ?? Infinity) - (distanceMetres(b, origin) ?? Infinity));
 }
 
 /* ---------- Lists ----------
@@ -217,6 +325,8 @@ function newList(key) {
     rawCount: 0,       // places the API returned, before the type filter
     message: '',       // explains an empty result (e.g. outside the UK), shown in list and map
     saved: [],         // places shown, in order
+    ids: new Set(),    // every place this list has had, so unplaced places are added only once
+    livePool: null,    // places at the searched postcode with no FSA position (Map id -> record)
     status: '',
     offline: '',
     scrollY: 0,
@@ -307,11 +417,15 @@ async function loadMore() {
   if (mode === 'map') updateMapBar();
   let failed = null;
   try {
+    const live = page === 1 && state.query.postcode ? placesAtPostcode(state.query).catch(() => null) : null;
     const data = await api('/Establishments', queryParams(state.query, page));
     if (mine !== token) return;
-    const list = data.establishments || [];
+    if (live) state.livePool = await live;
+    const totalPages = data.meta?.totalPages || page;
+    const list = await withUnplaced(data.establishments || [], page >= totalPages);
+    if (mine !== token) return;
     state.page = page;
-    state.totalPages = data.meta?.totalPages || page;
+    state.totalPages = totalPages;
     rememberPlaces(list);
     const added = appendPlaces(list);
     setOffline('');
@@ -532,7 +646,7 @@ async function runSearch(q) {
       const spot = await geocodePostcode(pc);
       if (mine !== token) return;
       if (!spot) { setStatus(`Couldn't find ${pc}. Check the postcode, or search by business name.`); return; }
-      resetList({ kind: 'near', lat: spot.lat, lon: spot.lon, label: pc }, `Nearest to ${pc}`);
+      resetList({ kind: 'near', lat: spot.lat, lon: spot.lon, label: pc, postcode: pc.includes(' ') ? pc : undefined }, `Nearest to ${pc}`);
     } catch (e) {
       if (mine === token) setStatus(e.message);
     }
@@ -646,6 +760,7 @@ function toggleSaved(p) {
 function updateSaved(fresh, now = Date.now()) {
   const s = savedEntry(fresh.FHRSID);
   if (!s) return false;
+  keepPosition(fresh);
   if (fresh.RatingValue !== s.p.RatingValue) { s.prev = s.p.RatingValue; s.changedAt = now; }
   const { Distance, ...record } = fresh;   // distance belongs to the search it came from
   s.p = record;
@@ -778,6 +893,16 @@ async function showDetail(id) {
   }
   if (parseRoute().id !== String(id)) return; // user has moved on
   renderDetail(p);
+  if (p.placedBy) {
+    // Our copy comes from the weekly files: show it now, then the FSA's latest (with its scores).
+    try {
+      const fresh = await api(`/Establishments/${encodeURIComponent(id)}`);
+      rememberPlaces([fresh]);
+      if (parseRoute().id !== String(id)) return;
+      p = fresh;
+      renderDetail(p);
+    } catch { /* offline: the copy we have will do */ }
+  }
   loadScoreWords(p);
   loadBetterNearby(p);
   loadHistory(p);
@@ -938,7 +1063,13 @@ async function loadBetterNearby(p) {
         latitude: lat, longitude: lon, maxDistanceLimit: radius, sortOptionKey: 'distance',
         businessTypeId: p.BusinessTypeID, pageSize: radius > 0.5 ? 200 : 100,
       });
-      fetched.set(radius, (data.establishments || []).filter(q => String(q.FHRSID) !== String(p.FHRSID)
+      let near = data.establishments || [];
+      try {
+        const ids = new Set(near.map(q => String(q.FHRSID)));
+        near = near.concat((await unplacedNear(here, radius * 1609.344))
+          .filter(q => q.BusinessTypeID === p.BusinessTypeID && !ids.has(String(q.FHRSID))));
+      } catch { /* the files are a bonus */ }
+      fetched.set(radius, near.filter(q => String(q.FHRSID) !== String(p.FHRSID)
         && (q.SchemeType || 'FHRS') === (p.SchemeType || 'FHRS')
         && ratingRank(q) != null && ratingRank(q) > mine
         && (q.SchemeType === 'FHIS' || ratingRank(q) >= BETTER_MIN_RATING)));
@@ -1079,6 +1210,7 @@ function renderDetail(p) {
       </div>
       <h1>${esc(p.BusinessName)}</h1>
       <p class="type">${esc(p.BusinessType)}</p>
+      ${p.placedBy === 'postcode' ? `<p class="small">The council didn't publish where this place is, so it's shown at the centre of its postcode and distances are approximate.</p>` : ''}
       ${toolsHtml(p)}
       ${savedNote ? `<p class="notice">${esc(savedNote)}.</p>` : ''}
       ${p.NewRatingPending ? '<p class="notice">A new rating for this business is waiting to be published.</p>' : ''}

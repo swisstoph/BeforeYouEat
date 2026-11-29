@@ -26,8 +26,10 @@ The app shows each place in its own scheme, so lists and maps near the border mi
 - `manifest.webmanifest`, `icons/`: home-screen install
 - `positions/`: exact map positions per postcode district (generated, see below)
 - `tools/build_positions.py`: builds `positions/`
-- `.github/workflows/positions.yml`: monthly GitHub Action that rebuilds `positions/` and `cuisine/`
-- `history/`, `tools/record_history.py`, `.github/workflows/history.yml`: weekly rating history (see below)
+- `unplaced/`, `tools/build_unplaced.py`: places the FSA publishes without a position, placed by us (see below)
+- `.github/workflows/positions.yml`: monthly GitHub Action that rebuilds `positions/`, `unplaced/` and `cuisine/`
+- `history/`, `tools/record_history.py`, `.github/workflows/history.yml`: weekly rating history and `unplaced/` refresh
+  (see below)
 - `cuisine/`, `tools/build_cuisine.py`: cuisine of food places from OpenStreetMap, Overture Maps and business names
   (see below)
 - `vendor/leaflet/`: map library
@@ -54,8 +56,8 @@ Bump `VERSION` in `sw.js` when you change app files, so installed copies refresh
 ## Monthly data refresh
 
 `.github/workflows/positions.yml` runs on the 2nd of each month at 03:00 UTC (and on demand from the Actions tab →
-Refresh map positions → Run workflow). It rebuilds `positions/`, then `cuisine/`, and commits only if a district file
-changed. A full run takes about 15 minutes.
+Refresh map positions → Run workflow). It rebuilds `positions/` and `unplaced/`, then `cuisine/`, and commits only
+if a district file changed. A full run takes about 15 minutes.
 For it to push, the repository needs Settings → Actions → General → Workflow permissions → "Read and write permissions".
 With GitHub Pages, check the site redeploys after the bot's commit; Cloudflare Pages always does.
 
@@ -90,6 +92,7 @@ Every data job checks its result before publishing and leaves the published file
 |---|---|
 | Map positions | a download fails; under 300,000 FSA places; exact-position rate outside 35-60%; positions outside the UK; places, exact positions or district files drop more than 10% or jump more than 20% since the last build; files don't read back |
 | Cuisines | a download fails; under 200,000 Overture food places or 300,000 FSA places; restaurant coverage outside 35-80%; places with a cuisine drop more than 10% or jump more than 20%; files don't read back |
+| Places without a position | under 300,000 FSA places; share without a position outside 5-45%; under 85% of them placed; placed places drop more than 20% or jump more than 25%; files don't read back |
 | Rating history | under 300,000 places; more than 30% of ratings changed or more than 20% of places new in one run; FSA places drop more than 10% or jump more than 20% since the last run |
 
 A stopped job makes the run fail. If the cuisine step fails, the new positions are still committed and the run is
@@ -120,6 +123,23 @@ by hygiene rating, distance and cuisine; they are not recommendations, and the a
 Cuisine data © OpenStreetMap contributors (Open Database Licence) and Overture Maps: data from Meta and Microsoft
 under CDLA Permissive 2.0, and Copyright 2024 Foursquare Labs, Inc., under the Apache License 2.0.
 
+## Places without a position (`unplaced/`)
+
+Councils often send the FSA a place's details without its position (in West Northamptonshire almost half of all
+places, in Liverpool about one in seven). The FSA's search by distance leaves those places out, so "near you" and
+postcode searches never showed them. `tools/build_unplaced.py` places them: on OpenStreetMap when the place is
+tagged with its FSA id or has the same name within 600 m of its postcode's centre, else at the postcode's centre
+(from another rated place at the same postcode, else postcodes.io). Files are per postcode district, e.g.
+`unplaced/NN4.json` = `{"<FHRSID>": [lat, lon, how, name, type id, type, rating, date, address 1-4, postcode,
+council, scheme, new rating pending]}` with how `"o"` (OpenStreetMap) or `"p"` (postcode centre);
+`unplaced/index.json` lists each district's centre and radius so the app loads only the files near a search.
+
+The monthly positions run rebuilds it with OpenStreetMap (`build_positions.py --unplaced-out unplaced`); the weekly
+history run refreshes the ratings (`build_unplaced.py --refresh`): known places keep their position, new ones go on
+their postcode. The app merges these places into searches near a point by distance, and on a full postcode search
+also asks the FSA for everything at that postcode, so a place too new for the files still shows. Opening such a
+place loads its latest record from the FSA. Places only placed by postcode say so on their page.
+
 ## Rating history (`history/`)
 
 The FSA only publishes each place's current rating. `tools/record_history.py` keeps a history: it saves every place's
@@ -147,7 +167,8 @@ without one it copies the text and link. Both are plain web features, so the web
 
 - Food Standards Agency, Food Hygiene Rating Scheme API (`api.ratings.food.gov.uk`, header `x-api-version: 2`), under the Open Government Licence v3.0.
   The API rate-limits bursts of requests from one IP address. The app sends one request per screen of results.
-- postcodes.io for postcode search, with the FSA as a fallback.
+- postcodes.io for postcode search, with the FSA as a fallback, and for the centres of postcodes in `unplaced/`
+  (Open Government Licence; contains OS data and Royal Mail data, © Crown copyright and database right).
 - Exact positions and cuisines: OpenStreetMap (ODbL) and Overture Maps places (CDLA Permissive 2.0 and Apache 2.0),
   built monthly into static files, see above.
 - Map: Leaflet 1.9.4, bundled in `vendor/leaflet` (BSD-2 licence; checksums match the official release).

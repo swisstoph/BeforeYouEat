@@ -1,4 +1,5 @@
-# Rebuilds positions/ (exact map positions matched from OpenStreetMap) and cuisine/ once a month
+# Rebuilds positions/ (exact map positions matched from OpenStreetMap), unplaced/ (places the FSA
+# publishes without a position) and cuisine/ once a month
 # and commits the result. Run it by hand from the Actions tab with "Run workflow".
 name: Refresh map positions
 
@@ -29,7 +30,7 @@ jobs:
         run: pip install -r tools/requirements.txt
 
       - name: Build positions (whole UK)
-        run: python -u tools/build_positions.py --out positions
+        run: python -u tools/build_positions.py --out positions --unplaced-out unplaced
 
       - name: Build cuisines (OpenStreetMap, Overture Maps, names)
         # If this fails the old cuisines stay, the new positions are still committed, and the last step
@@ -41,13 +42,13 @@ jobs:
       - name: Commit if changed
         run: |
           # index.json always gets a new build date, so only commit when a district file changed.
-          if git diff --quiet -- positions cuisine ':(exclude)positions/index.json' ':(exclude)cuisine/index.json' && [ -z "$(git ls-files --others --exclude-standard positions cuisine)" ]; then
+          if git diff --quiet -- positions unplaced cuisine ':(exclude)positions/index.json' ':(exclude)unplaced/index.json' ':(exclude)cuisine/index.json' && [ -z "$(git ls-files --others --exclude-standard positions unplaced cuisine)" ]; then
             echo "No position changes."
             exit 0
           fi
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add -A positions cuisine
+          git add -A positions unplaced cuisine
           git commit -m "Refresh map positions and cuisines"
           git pull --rebase origin main
           git push

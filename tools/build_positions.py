@@ -217,6 +217,7 @@ def main():
     ap.add_argument('--out', default='positions', help='output folder')
     ap.add_argument('--cache', default='tools/.cache', help='download cache folder')
     ap.add_argument('--force', action='store_true', help='publish even if the sanity checks fail')
+    ap.add_argument('--unplaced-out', help='also place the FSA places that have no position (see build_unplaced.py)')
     ap.add_argument('--osm-cuisine', default='tools/.cache/osm_cuisine.json',
                     help='file for the matched OpenStreetMap cuisines (merged by build_cuisine.py)')
     args = ap.parse_args()
@@ -231,6 +232,12 @@ def main():
     osm_rows = read_osm(osm_path)
     print(f'OpenStreetMap: {len(osm_rows)} named or FSA-tagged places')
     by_id, grid = build_index(osm_rows)
+
+    unplaced_rc = 0
+    if args.unplaced_out:
+        from build_unplaced import build as build_unplaced
+        unplaced_rc = build_unplaced(places, args.unplaced_out, osm_rows, cache,
+                                     full_build=not args.region, force=args.force)
 
     files = defaultdict(dict)
     cuisines = defaultdict(dict)                                   # district -> {FHRSID: "italian;pizza"}
@@ -300,7 +307,7 @@ def main():
     report(summary, [])
     print(f'Wrote {len(files)} district files to {out}/ (version {version})')
     write_osm_cuisines(Path(args.osm_cuisine), cuisines)
-    return 0
+    return unplaced_rc
 
 
 # ---------- cuisines ----------
@@ -368,7 +375,7 @@ def summary_line(stats, previous):
     return line
 
 
-def report(summary, problems):
+def report(summary, problems, title='Map positions build'):
     """Print the result, and show it on the GitHub Actions run page when running there."""
     for p in problems:
         print(f'CHECK FAILED: {p}')

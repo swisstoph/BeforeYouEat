@@ -32,15 +32,29 @@ jobs:
       - name: Record ratings
         run: python -u tools/record_history.py
 
+      - name: Refresh places without an FSA position
+        # Fresh ratings for them; known places keep their position, new ones go on their postcode.
+        # (OpenStreetMap positions are matched by the monthly positions run.) If this fails the old
+        # files stay, the history is still committed, and the last step marks the run as failed.
+        id: unplaced
+        continue-on-error: true
+        run: python -u tools/build_unplaced.py --refresh
+
       - name: Commit if changed
         run: |
-          if git diff --quiet -- history ':(exclude)history/index.json' && [ -z "$(git ls-files --others --exclude-standard history)" ]; then
+          if git diff --quiet -- history unplaced ':(exclude)history/index.json' ':(exclude)unplaced/index.json' && [ -z "$(git ls-files --others --exclude-standard history unplaced)" ]; then
             echo "No rating changes this week."
             exit 0
           fi
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add -A history
-          git commit -m "Record rating history"
+          git add -A history unplaced
+          git commit -m "Record rating history and refresh unplaced places"
           git pull --rebase origin main
           git push
+
+      - name: Fail the run if the unplaced refresh failed
+        if: steps.unplaced.outcome == 'failure'
+        run: |
+          echo "Refreshing places without an FSA position failed; the previous files were kept. See the step above."
+          exit 1
