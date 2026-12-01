@@ -32,6 +32,9 @@ The app shows each place in its own scheme, so lists and maps near the border mi
 - `app.js`: everything else (location, FSA API, search, navigation, saved places, sharing, settings)
 - `sw.js`: service worker for offline use. Bump `VERSION` when you deploy.
 - `manifest.webmanifest`, `icons/`: home-screen install
+- `icons/share-card.png` (made from `tools/share-card.html` with headless Chrome at 1200×630): the link preview image
+  (Open Graph tags in `index.html` and `privacy.html`). It never shows a rating number, so a shared place rated 4
+  doesn't appear next to a "5".
 - `positions/`: exact map positions per postcode district (generated, see below)
 - `tools/build_positions.py`: builds `positions/`
 - `unplaced/`, `tools/build_unplaced.py`: places the FSA publishes without a position, placed by us (see below)
