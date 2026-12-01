@@ -356,6 +356,17 @@ dl.facts dd { margin: 2px 0 0; }
   color: var(--text); background: var(--surface); border: 1.5px solid var(--line);
 }
 .tip-btn:hover { border-color: var(--muted); }
+.tip-btn[role="button"] { cursor: pointer; }
+/* Google Play tips (Android app) */
+.tip-choices { display: grid; gap: 8px; max-width: 360px; margin: 14px auto 0; text-align: left; }
+.tip-choice {
+  display: flex; align-items: center; justify-content: space-between; gap: 12px;
+  padding: 10px 10px 10px 16px; border: 1px solid var(--line); border-radius: 12px;
+  background: var(--surface); color: var(--text); font-weight: 600;
+}
+.tip-choice .btn { min-width: 84px; }
+.tip-small-print { margin: 10px 0 0 !important; font-size: 13px; }
+.tip-note { margin: 14px 0 0 !important; color: var(--text); }
 
 /* Higher-rated places nearby (detail page) */
 .better { margin: 18px 0 8px; padding: 14px 14px 4px; border: 1px solid var(--line); border-left: 5px solid var(--good-bg);

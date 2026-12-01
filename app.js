@@ -1352,6 +1352,93 @@ for (const r of document.querySelectorAll('input[name="units"]')) {
 if (TIP_URL && !inAndroidApp) { $('#tip-link').href = TIP_URL; $('#tip').hidden = false; }   // Play: no outside payment links
 if (isInstalled()) $('#tip-home-screen').hidden = true;
 
+/* ---------- Tips through Google Play (Android app only) ----------
+   Google Play doesn't allow outside payment links, so the Android app takes tips through Play Billing
+   (the Digital Goods API and Payment Request, which a Trusted Web Activity with billing turned on provides).
+   Nothing shows unless Play Billing answers and the tip products exist in Play Console. Same product IDs and
+   amounts as the iPhone app's App Store tips. */
+const PLAY_BILLING = 'https://play.google.com/billing';
+const TIP_IDS = ['small', 'medium', 'large'].map(size => `io.github.swisstoph.beforeyoueat.tip.${size}`);
+
+async function setUpPlayTips() {
+  if (!inAndroidApp || !('getDigitalGoodsService' in window) || !('PaymentRequest' in window)) return;
+  let service, items;
+  try {
+    service = await window.getDigitalGoodsService(PLAY_BILLING);
+    if (!service) return;
+    items = (await service.getDetails(TIP_IDS)).sort((a, b) => Number(a.price.value) - Number(b.price.value));
+  } catch { return; }
+  if (!items.length) return;
+
+  // Tips are consumed so they can be given again. Finish any that were interrupted last time:
+  // Google refunds a purchase that isn't consumed within three days.
+  try {
+    for (const p of await service.listPurchases()) {
+      if (TIP_IDS.includes(p.itemId)) await service.consume(p.purchaseToken).catch(() => {});
+    }
+  } catch { /* try again next time */ }
+
+  const price = item => new Intl.NumberFormat('en-GB', { style: 'currency', currency: item.price.currency })
+    .format(Number(item.price.value));
+  const box = $('#tip-choices');
+  const note = $('#tip-note');
+  box.replaceChildren(...items.map(item => {
+    const row = document.createElement('div');
+    row.className = 'tip-choice';
+    const name = document.createElement('span');
+    name.textContent = (item.title || 'Tip').replace(/\s*\(.*\)\s*$/, '');   // Play adds "(app name)"
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'btn';
+    btn.textContent = price(item);
+    btn.setAttribute('aria-label', `${name.textContent}, ${price(item)}`);
+    btn.addEventListener('click', () => buyTip(service, item, box, note));
+    row.append(name, btn);
+    return row;
+  }));
+
+  const link = $('#tip-link');
+  link.removeAttribute('href');
+  link.removeAttribute('target');
+  link.setAttribute('role', 'button');
+  link.tabIndex = 0;
+  const toggle = e => {
+    e.preventDefault();
+    const open = box.hidden;
+    box.hidden = !open;
+    $('#tip-small-print').hidden = !open;
+    link.setAttribute('aria-expanded', String(open));
+  };
+  link.addEventListener('click', toggle);
+  link.addEventListener('keydown', e => { if (e.key === 'Enter' || e.key === ' ') toggle(e); });
+  link.setAttribute('aria-expanded', 'false');
+  $('#tip').hidden = false;
+}
+
+async function buyTip(service, item, box, note) {
+  const buttons = box.querySelectorAll('button');
+  buttons.forEach(b => { b.disabled = true; });
+  note.hidden = true;
+  try {
+    const request = new PaymentRequest([{ supportedMethods: PLAY_BILLING, data: { sku: item.itemId } }],
+      { total: { label: 'Total', amount: { currency: item.price.currency, value: item.price.value } } });
+    const response = await request.show();
+    await response.complete('success');
+    // If this fails, listPurchases at the next start finishes it.
+    await service.consume(response.details.purchaseToken).catch(() => {});
+    box.hidden = true;
+    $('#tip-small-print').hidden = true;
+    note.textContent = 'Thank you! Your tip helps keep Before You Eat free, with no ads and no tracking.';
+  } catch (err) {
+    if (err && err.name === 'AbortError') { buttons.forEach(b => { b.disabled = false; }); return; }   // closed without paying
+    note.textContent = "The tip didn't go through. You haven't been charged.";
+  }
+  note.hidden = false;
+  buttons.forEach(b => { b.disabled = false; });
+}
+
+setUpPlayTips();
+
 /* ---------- Map view ----------
    Shows the places already loaded for the current list, so it costs no extra FSA requests.
    Leaflet is bundled in vendor/ and only loaded the first time the map is opened. */

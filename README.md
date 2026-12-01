@@ -7,8 +7,10 @@ Plain HTML, CSS and JavaScript. No build step, no backend.
 The same site is also the Android app (a Trusted Web Activity on Google Play) and the iPhone app (a native
 wrapper around the live site, with iOS location, a home-screen widget and App Store tips), so changes here reach
 both apps without a new app build. The apps add a few small differences, detected in `app.js` (`inIOSApp`,
-`inAndroidApp`): no "Add to home screen" tips, and no Ko-fi button in the Android app (Google Play doesn't allow
-outside payment links); the iPhone app turns the Ko-fi button into App Store tips itself.
+`inAndroidApp`): no "Add to home screen" tips, and no Ko-fi link in either app, because Google Play and the
+App Store don't allow outside payment links. The Android app takes tips through Google Play Billing instead
+(`setUpPlayTips` in `app.js`, shown only when Play Billing is available), and the iPhone app turns the Ko-fi
+button into App Store tips itself.
 
 ## Scotland is different
 
