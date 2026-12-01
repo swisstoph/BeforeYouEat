@@ -128,6 +128,11 @@ family; East Asian; and so on): when no higher-rated place with the same cuisine
 instead, and the app says so. Places without a known cuisine just get the any-cuisine list. Suggestions are chosen only
 by hygiene rating, distance and cuisine; they are not recommendations, and the app says so on screen and in Settings.
 
+Councils file some cafés, coffee shops and bakeries as "Other catering premises", the same type as church halls,
+clubs and home caterers, which the nearby list leaves out by default. When `cuisine/` has such a place as a food place
+from OpenStreetMap or Overture (not a guess from its name), the app shows it with "Restaurants, cafés and canteens"
+(`markServesFood` and `typeShown` in `app.js`).
+
 Cuisine data © OpenStreetMap contributors (Open Database Licence) and Overture Maps: data from Meta and Microsoft
 under CDLA Permissive 2.0, and Copyright 2024 Foursquare Labs, Inc., under the Apache License 2.0.
 

@@ -30,7 +30,8 @@ const AREA_MAX_PAGES = 6;        // "Search this area" loads at most this many p
 
 // FSA business types (from GET /BusinessTypes/basic).
 const BUSINESS_TYPES = [
-  { id: 1,    name: 'Restaurants, cafés and canteens', food: true },
+  { id: 1,    name: 'Restaurants, cafés and canteens', food: true,
+    hint: 'Includes cafés and bakeries that councils list as other catering premises' },
   { id: 7844, name: 'Takeaways and sandwich shops',    food: true },
   { id: 7843, name: 'Pubs, bars and nightclubs',       food: true },
   { id: 7840, name: 'Supermarkets',                    food: true },
@@ -389,7 +390,7 @@ function appendPlaces(list) {
   const shown = [];
   state.rawCount += list.length;
   for (const p of list) {
-    if (state.query.kind === 'near' && !settings.types.includes(p.BusinessTypeID)) continue;
+    if (state.query.kind === 'near' && !typeShown(p)) continue;
     shown.push(p);
   }
   listEl.insertAdjacentHTML('beforeend', shown.map(p => rowHtml(p)).join(''));
@@ -435,6 +436,7 @@ async function loadMore() {
     if (live) state.livePool = await live;
     const totalPages = data.meta?.totalPages || page;
     const list = await withUnplaced(data.establishments || [], page >= totalPages);
+    if (state.query.kind === 'near') await markServesFood(list).catch(() => {});
     if (mine !== token) return;
     state.page = page;
     state.totalPages = totalPages;
@@ -1031,11 +1033,10 @@ function getCuisineIndex() {
   return cuisineIndex;
 }
 
-// Resolves to a Map FHRSID -> cuisine groups for the given places (places without one are left out).
-async function cuisinesFor(list) {
+// Resolves to the raw cuisine records { FHRSID: [cuisine, source] } of the given places' districts.
+async function cuisineRecords(list) {
   const ix = await getCuisineIndex();
-  const out = new Map();
-  if (!ix) return out;
+  if (!ix) return {};
   const wanted = [...new Set(list.map(p => districtOf(p.PostCode)))].filter(d => d && ix.districts.has(d));
   for (const d of wanted) {
     if (!cuisineDistricts.has(d)) {
@@ -1044,12 +1045,39 @@ async function cuisinesFor(list) {
         .catch(() => { cuisineDistricts.delete(d); return {}; }));
     }
   }
-  const all = Object.assign({}, ...await Promise.all(wanted.map(d => cuisineDistricts.get(d))));
+  return Object.assign({}, ...await Promise.all(wanted.map(d => cuisineDistricts.get(d))));
+}
+
+// Resolves to a Map FHRSID -> cuisine groups for the given places (places without one are left out).
+async function cuisinesFor(list) {
+  const out = new Map();
+  const all = await cuisineRecords(list);
   for (const p of list) {
     const groups = cuisineGroups(all[String(p.FHRSID)]?.[0]);
     if (groups.length) out.set(String(p.FHRSID), groups);
   }
   return out;
+}
+
+// Councils file some cafés, coffee shops and bakeries as "Other catering premises", the same type as church halls,
+// clubs and home caterers. When OpenStreetMap or Overture Maps has the place as a café, bakery, restaurant or other
+// food place (a real premises, not a guess from the name), it's shown with "Restaurants, cafés and canteens".
+const RESTAURANTS = 1;
+const OTHER_CATERING = 7841;
+
+async function markServesFood(list) {
+  const others = list.filter(p => p.BusinessTypeID === OTHER_CATERING && p.servesFood === undefined);
+  if (!others.length) return;
+  const all = await cuisineRecords(others);
+  for (const p of others) {
+    const r = all[String(p.FHRSID)];
+    p.servesFood = !!r && r[1] !== 'name' && cuisineGroups(r[0]).length > 0;
+  }
+}
+
+function typeShown(p) {
+  return settings.types.includes(p.BusinessTypeID)
+    || (p.BusinessTypeID === OTHER_CATERING && p.servesFood === true && settings.types.includes(RESTAURANTS));
 }
 
 function joinAnd(words) {
@@ -1300,7 +1328,8 @@ async function loadScoreWords(p) {
 
 function renderSettings() {
   $('#types').innerHTML = BUSINESS_TYPES.map(t => `
-    <label class="row"><input type="checkbox" value="${t.id}" ${settings.types.includes(t.id) ? 'checked' : ''}> ${esc(t.name)}</label>`).join('');
+    <label class="row"><input type="checkbox" value="${t.id}" ${settings.types.includes(t.id) ? 'checked' : ''}>
+      <span>${esc(t.name)}${t.hint ? `<span class="type-hint">${esc(t.hint)}</span>` : ''}</span></label>`).join('');
   for (const r of document.querySelectorAll('input[name="units"]')) r.checked = r.value === settings.units;
   updateTypesSummary();
   updateUnitsSummary();
