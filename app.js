@@ -4,6 +4,17 @@
 
 // Set this to your Buy Me a Coffee / Ko-fi page. Leave empty to hide the link.
 const TIP_URL = 'https://ko-fi.com/beforeyoueat';
+
+// Running inside our own apps? The iPhone app adds "BeforeYouEat-iOS" to its user agent. The Android app
+// (a Trusted Web Activity) opens the site with an android-app:// referrer, remembered for this session.
+const inIOSApp = navigator.userAgent.includes('BeforeYouEat-iOS');
+const inAndroidApp = (() => {
+  const fromApp = document.referrer.startsWith('android-app://io.github.swisstoph.beforeyoueat');
+  try {
+    if (fromApp) sessionStorage.setItem('sotd:androidApp', '1');
+    return sessionStorage.getItem('sotd:androidApp') === '1';
+  } catch { return fromApp; }
+})();
 const FEEDBACK_EMAIL = 'swisstophapps@gmail.com';
 
 const API = 'https://api.ratings.food.gov.uk';
@@ -671,7 +682,8 @@ $('#search').addEventListener('submit', e => {
 
 let installPrompt = null;   // Chrome/Android's install event, kept for the Install button
 
-const isInstalled = () => matchMedia('(display-mode: standalone)').matches || navigator.standalone === true;
+const isInstalled = () => inIOSApp || inAndroidApp
+  || matchMedia('(display-mode: standalone)').matches || navigator.standalone === true;
 const isIOS = () => /iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
 const isPhone = () => matchMedia('(pointer: coarse)').matches;
 const SHARE_ICON = '<svg viewBox="0 0 24 24" width="18" height="18" aria-label="Share"><path fill="currentColor" d="M12 2 7.5 6.5l1.4 1.4L11 5.8V15h2V5.8l2.1 2.1 1.4-1.4zM5 10v10a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V10h-3v2h1v8H7v-8h1v-2z"/></svg>';
@@ -844,7 +856,8 @@ async function sharePlace(p, btn) {
   const text = `${p.BusinessName}${p.PostCode ? ', ' + p.PostCode : ''}: food hygiene rating ${ratingText(p.RatingValue)}`
     + (date ? `, inspected ${date}` : '') + '. Via Before You Eat.';
   if (navigator.share) {
-    try { await navigator.share({ title: p.BusinessName, text, url }); } catch { /* closed without sharing */ }
+    // The link goes in the text too: on iPhone, Copy in the share sheet keeps only the text.
+    try { await navigator.share({ title: p.BusinessName, text: `${text} ${url}` }); } catch { /* closed without sharing */ }
     return;
   }
   const label = btn.querySelector('span');
@@ -1336,7 +1349,8 @@ for (const r of document.querySelectorAll('input[name="units"]')) {
   r.addEventListener('change', () => { settings.units = r.value; saveSettings(); settingsChanged(); updateUnitsSummary(); });
 }
 
-if (TIP_URL) { $('#tip-link').href = TIP_URL; $('#tip').hidden = false; }
+if (TIP_URL && !inAndroidApp) { $('#tip-link').href = TIP_URL; $('#tip').hidden = false; }   // Play: no outside payment links
+if (isInstalled()) $('#tip-home-screen').hidden = true;
 
 /* ---------- Map view ----------
    Shows the places already loaded for the current list, so it costs no extra FSA requests.

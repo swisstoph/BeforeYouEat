@@ -4,6 +4,12 @@ A hobby PWA that shows UK food hygiene ratings for the places nearest to you: 0 
 Northern Ireland, Pass / Improvement required in Scotland.
 Plain HTML, CSS and JavaScript. No build step, no backend.
 
+The same site is also the Android app (a Trusted Web Activity on Google Play) and the iPhone app (a native
+wrapper around the live site, with iOS location, a home-screen widget and App Store tips), so changes here reach
+both apps without a new app build. The apps add a few small differences, detected in `app.js` (`inIOSApp`,
+`inAndroidApp`): no "Add to home screen" tips, and no Ko-fi button in the Android app (Google Play doesn't allow
+outside payment links); the iPhone app turns the Ko-fi button into App Store tips itself.
+
 ## Scotland is different
 
 England, Wales and Northern Ireland use the **Food Hygiene Rating Scheme** (FHRS): 0 to 5, with three sub-scores.
