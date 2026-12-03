@@ -1472,15 +1472,26 @@ if (isInstalled()) $('#tip-home-screen').hidden = true;
 const PLAY_BILLING = 'https://play.google.com/billing';
 const TIP_IDS = ['small', 'medium', 'large'].map(size => `io.github.swisstoph.beforeyoueat.tip.${size}`);
 
+// TEMPORARY (3 Dec 2026): in the Android app, say why the tips didn't load, under the tip box in Settings.
+async function tipProblem(reason) {
+  const keys = await caches.keys().catch(() => []);
+  const el = document.createElement('p');
+  el.className = 'small';
+  el.textContent = `Tips not loaded: ${reason} (${keys.filter(k => k.startsWith('sotd-')).join(', ') || 'no cache'})`;
+  $('#tip').after(el);
+}
+
 async function setUpPlayTips() {
-  if (!inAndroidApp || !('getDigitalGoodsService' in window) || !('PaymentRequest' in window)) return;
+  if (!inAndroidApp) return;
+  if (!('getDigitalGoodsService' in window)) return tipProblem('no Digital Goods API');
+  if (!('PaymentRequest' in window)) return tipProblem('no Payment Request');
   let service, items;
   try {
     service = await window.getDigitalGoodsService(PLAY_BILLING);
-    if (!service) return;
+    if (!service) return tipProblem('no billing service');
     items = (await service.getDetails(TIP_IDS)).sort((a, b) => Number(a.price.value) - Number(b.price.value));
-  } catch { return; }
-  if (!items.length) return;
+  } catch (e) { return tipProblem(`${e?.name || 'error'}: ${e?.message || e}`); }
+  if (!items.length) return tipProblem('no tip products found');
 
   // Tips are consumed so they can be given again. Finish any that were interrupted last time:
   // Google refunds a purchase that isn't consumed within three days.
