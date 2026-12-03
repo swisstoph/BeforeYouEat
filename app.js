@@ -1477,7 +1477,9 @@ async function tipProblem(reason) {
   const keys = await caches.keys().catch(() => []);
   const el = document.createElement('p');
   el.className = 'small';
-  el.textContent = `Tips not loaded: ${reason} (${keys.filter(k => k.startsWith('sotd-')).join(', ') || 'no cache'})`;
+  const ua = navigator.userAgent;
+  const browser = /SamsungBrowser\/[\d.]+/.exec(ua)?.[0] || /EdgA\/[\d.]+/.exec(ua)?.[0] || /Chrome\/[\d.]+/.exec(ua)?.[0] || 'unknown browser';
+  el.textContent = `Tips not loaded: ${reason} (${keys.filter(k => k.startsWith('sotd-')).join(', ') || 'no cache'}, ${browser})`;
   $('#tip').after(el);
 }
 
