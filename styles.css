@@ -110,6 +110,16 @@ h2 { font-size: 19px; margin: 0 0 8px; }
 .status-line { margin: 4px 0 0; }
 .status-row .link-btn { margin-left: auto; }
 
+/* Rating filter and sort on results */
+.list-filters { display: flex; flex-wrap: wrap; gap: 8px 12px; margin: 2px 0 6px; }
+.pick { display: inline-flex; align-items: center; gap: 6px; font-size: 15px; color: var(--muted); }
+.pick select {
+  font: inherit; font-weight: 600; color: var(--text); background: var(--surface);
+  border: 1px solid var(--line); border-radius: 9px; height: 36px; padding: 0 4px 0 8px; font-size: 15px;
+}
+.filter-note { margin: 0 0 6px; font-size: 15px; color: var(--muted); }
+.filter-note .link-btn { padding: 4px 0; margin-left: 4px; }
+
 /* List | Map switch */
 .toggle { display: inline-flex; border: 1px solid var(--line); border-radius: 9px; padding: 2px; background: var(--surface); }
 .toggle button {
@@ -250,6 +260,7 @@ h2 { font-size: 19px; margin: 0 0 8px; }
 .detail-hero .tile .label { font-size: 13px; }
 .detail-label { font-size: 22px; font-weight: 750; line-height: 1.2; }
 .detail-date { color: var(--muted); margin-top: 4px; }
+.detail-old { color: var(--muted); margin-top: 4px; font-size: 14px; }
 .detail h1 { margin: 0 0 4px; font-size: 24px; line-height: 1.2; }
 .detail .type { color: var(--muted); margin: 0 0 12px; }
 .detail-tools { display: flex; flex-wrap: wrap; gap: 8px; margin: 0 0 16px; }

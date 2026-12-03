@@ -93,6 +93,21 @@
         </div>
         <button id="locate" type="button" class="link-btn">Use my location</button>
       </div>
+      <div id="list-filters" class="list-filters" hidden>
+        <label class="pick"><span>Rating</span>
+          <select id="min-rating">
+            <option value="any">Any rating</option>
+            <option value="3">3 and up</option>
+            <option value="4">4 and 5</option>
+          </select></label>
+        <label class="pick"><span>Sort</span>
+          <select id="sort">
+            <option value="near" id="sort-near">Nearest</option>
+            <option value="rating">Highest rating</option>
+            <option value="name">A to Z</option>
+          </select></label>
+      </div>
+      <p id="filter-note" class="filter-note" role="status" hidden></p>
       <p id="offline" class="notice" hidden></p>
       <div id="install-tip" class="install-tip" role="note" hidden>
         <p id="install-text"></p>

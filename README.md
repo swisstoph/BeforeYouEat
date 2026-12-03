@@ -24,6 +24,7 @@ The app shows each place in its own scheme, so lists and maps near the border mi
 - FHRS: number tiles in greens / amber / reds, number pins on the map
 - FHIS: word tiles in their own colours (blue Pass, brown Improve) and ✓ / ! pins, because the two scales aren't comparable
 - Scottish detail pages explain the scheme and have no sub-score section
+- The quick rating filter on results ("3 and up", "4 and 5") lets Pass through and hides Improvement required
 
 ## Files
 
@@ -177,6 +178,14 @@ rating and inspection date, and adds an entry whenever either changes. Files are
 Recording started on 18 October 2026; the first entry for each place is its rating on that day.
 `.github/workflows/history.yml` runs it every Monday and commits only when something changed. It refuses to save
 if the download looks incomplete or an implausible number of ratings changed at once.
+
+## Rating filter and sort
+
+Above the results, **Rating** (Any rating, 3 and up, 4 and 5) and **Sort** (Nearest, Highest rating, A to Z) change
+only what's shown from the places already loaded, so they never ask the API again; the map follows the filter. Both are
+remembered. The filter is never on by default, and the line under it always says how many places it hides, with a
+**Show all** button. Place pages also say when the inspection was over 2 years ago, and link to the FSA's
+"Report a food problem" page (now on GOV.UK).
 
 ## Saved places and sharing
 

@@ -107,8 +107,13 @@ const store = {
 const settings = {
   types: store.get('types', BUSINESS_TYPES.filter(t => t.food).map(t => t.id)),
   units: store.get('units', 'metric'),
+  minRating: store.get('minRating', 'any'),   // 'any', '3' or '4': the quick filter on results
+  sort: store.get('sort', 'near'),            // 'near', 'rating' or 'name'
 };
-function saveSettings() { store.set('types', settings.types); store.set('units', settings.units); }
+function saveSettings() {
+  store.set('types', settings.types); store.set('units', settings.units);
+  store.set('minRating', settings.minRating); store.set('sort', settings.sort);
+}
 
 /* ---------- Helpers ---------- */
 
@@ -134,6 +139,14 @@ function inspectionDate(p, style = 'short') {
   const d = new Date(p.RatingDate);
   if (isNaN(d) || d.getFullYear() < 1990) return null;
   return d.toLocaleDateString('en-GB', { day: 'numeric', month: style, year: 'numeric' });
+}
+
+// True when the rating is from an inspection more than 2 years ago.
+function inspectedLongAgo(p) {
+  if (!inspectionDate(p)) return false;
+  const cutoff = new Date();
+  cutoff.setFullYear(cutoff.getFullYear() - 2);
+  return new Date(p.RatingDate) < cutoff;
 }
 
 function metresBetween(a, b) {
@@ -359,6 +372,8 @@ function setOffline(text) { state.offline = text; offlineEl.textContent = text; 
 
 function clearListDom() {
   listEl.innerHTML = '';
+  $('#list-filters').hidden = true;
+  $('#filter-note').hidden = true;
   endEl.hidden = true;
   setOffline('');
   fittedFor = null;
@@ -393,13 +408,75 @@ function appendPlaces(list) {
     if (state.query.kind === 'near' && !typeShown(p)) continue;
     shown.push(p);
   }
-  listEl.insertAdjacentHTML('beforeend', shown.map(p => rowHtml(p)).join(''));
   state.shown += shown.length;
   state.saved.push(...shown);
+  if (settings.sort === 'near') listEl.insertAdjacentHTML('beforeend', ratingFiltered(shown).map(p => rowHtml(p)).join(''));
+  else renderRows();   // a new page can sort anywhere in the list
+  updateFilterNote();
   refreshMap();
   updateInstallTip();
   return shown.length;
 }
+
+/* ---------- Rating filter and sort ----------
+   Both only change what's shown from places already loaded, so changing them never asks the API again.
+   The filter is never on by default, and the note above the list always says how many places it hides,
+   with a button to show them: low-rated places stay one tap away. Scotland's Pass counts as "3 and up"
+   and "4 and 5"; Improvement Required, and places awaiting inspection, are hidden by both. */
+
+function ratingPasses(p) {
+  if (settings.minRating === 'any') return true;
+  if (p.SchemeType === 'FHIS') return p.RatingValue === 'Pass' || p.RatingValue === 'Pass and Eat Safe';
+  const n = ratingRank(p);
+  return n != null && n >= Number(settings.minRating);
+}
+
+const ratingFiltered = (list = state.saved) => list.filter(ratingPasses);
+
+// Highest rating first; Scotland's Pass sits with the 5s. Places awaiting inspection go last.
+// Ties keep their nearest-first order.
+function sortValue(p) {
+  if (p.SchemeType === 'FHIS') return { 'Pass and Eat Safe': 5, 'Pass': 5, 'Improvement Required': 1 }[p.RatingValue] ?? -1;
+  return ratingRank(p) ?? -1;
+}
+
+function visiblePlaces() {
+  const list = ratingFiltered();
+  if (settings.sort === 'rating') list.sort((a, b) => sortValue(b) - sortValue(a));
+  else if (settings.sort === 'name') {
+    list.sort((a, b) => String(a.BusinessName).localeCompare(String(b.BusinessName), 'en-GB', { sensitivity: 'base' }));
+  }
+  return list;
+}
+
+function renderRows() {
+  listEl.innerHTML = visiblePlaces().map(p => rowHtml(p)).join('');
+}
+
+function updateFilterNote() {
+  $('#list-filters').hidden = !state.saved.length;
+  $('#min-rating').value = settings.minRating;
+  $('#sort').value = settings.sort;
+  $('#sort-near').textContent = state.origin ? 'Nearest' : 'Best match';
+  const hidden = state.saved.length - ratingFiltered().length;
+  const note = $('#filter-note');
+  note.hidden = !hidden;
+  if (!hidden) return;
+  note.innerHTML = `${hidden} ${hidden === 1 ? 'place' : 'places'} hidden by your rating filter.
+    <button type="button" class="link-btn" id="show-all-ratings">Show all</button>`;
+  $('#show-all-ratings').onclick = () => setListView('minRating', 'any');
+}
+
+function setListView(key, value) {
+  settings[key] = value;
+  saveSettings();
+  renderRows();
+  updateFilterNote();
+  refreshMap();
+}
+
+$('#min-rating').addEventListener('change', e => setListView('minRating', e.target.value));
+$('#sort').addEventListener('change', e => setListView('sort', e.target.value));
 
 function queryParams(q, page) {
   const base = { pageNumber: page, pageSize: PAGE_SIZE };
@@ -509,7 +586,8 @@ function restoreList(saved) {
   token++;
   state = saved;
   state.loading = false;
-  listEl.innerHTML = state.saved.map(p => rowHtml(p)).join('');
+  renderRows();
+  updateFilterNote();
   statusEl.textContent = state.status;
   offlineEl.textContent = state.offline;
   offlineEl.hidden = !state.offline;
@@ -1247,6 +1325,9 @@ function wrongSpotLink(p) {
   return `mailto:${FEEDBACK_EMAIL}?subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(body)}`;
 }
 
+// The FSA's "Report a food problem" page (moved from food.gov.uk to GOV.UK; the old address redirects here).
+const REPORT_PROBLEM_URL = 'https://www.gov.uk/government/publications/report-a-food-problem';
+
 function renderDetail(p) {
   detailPlace = p;
   const r = ratingOf(p);
@@ -1265,6 +1346,7 @@ function renderDetail(p) {
         <div>
           <div class="detail-label">${esc(r.label)}</div>
           <div class="detail-date">${date ? `Inspected ${esc(date)}` : 'No inspection date'}</div>
+          ${inspectedLongAgo(p) ? '<div class="detail-old">Inspected over 2 years ago, so things may have changed since.</div>' : ''}
           ${dist != null && state.origin && state.query?.label !== AREA_LABEL ? `<div class="detail-date">${esc(formatDistance(dist))} away</div>` : ''}
         </div>
       </div>
@@ -1299,6 +1381,7 @@ function renderDetail(p) {
         <dd>${esc(p.LocalAuthorityName || 'Unknown')}
           ${p.LocalAuthorityWebSite ? `<br><a href="${esc(p.LocalAuthorityWebSite)}" target="_blank" rel="noopener">Council website</a>` : ''}
           ${p.LocalAuthorityEmailAddress ? `<br><a href="mailto:${esc(p.LocalAuthorityEmailAddress)}">${esc(p.LocalAuthorityEmailAddress)}</a>` : ''}
+          <br><a href="${REPORT_PROBLEM_URL}" target="_blank" rel="noopener">Report a food problem</a>
         </dd>
         ${p.RightToReply ? `<dt>The business's response</dt><dd>${esc(p.RightToReply)}</dd>` : ''}
       </dl>
@@ -1658,11 +1741,12 @@ function renderMarkers() {
   });
   markerLayer.clearLayers();
   // Frame the results first: pin layout depends on the zoom level.
-  fitMap(state.saved.map(positionOf).filter(q => isFinite(q.lat) && isFinite(q.lon)));
+  const onMap = ratingFiltered();
+  fitMap(onMap.map(positionOf).filter(q => isFinite(q.lat) && isFinite(q.lon)));
   if (!mapHasView && state.message) { map.setView([54.0, -2.5], 5, { animate: false }); mapHasView = true; } // e.g. abroad: show the UK
   if (!mapHasView) { updateMapBar(); return; }
   const zoom = map.getZoom();
-  const pts = placesWithPosition(state.saved, zoom);
+  const pts = placesWithPosition(onMap, zoom);
   clusteredNow = false;
   if (zoom < FAN_ZOOM) {
     for (const c of clusterPins(pts)) {
@@ -1749,12 +1833,14 @@ function updateMapBar() {
   }
   updateSearchAreaButton();
   const away = !$('#search-area').hidden;
-  const n = state.shown;
+  const n = ratingFiltered().length;
+  const hidden = state.saved.length - n;
   let text = state.loading ? 'Loading…' : `${n} ${n === 1 ? 'place' : 'places'} shown`;
   if (!state.loading && state.query && state.page === 0) text = '';
   else if (!state.loading && away && state.query?.kind === 'near') text = `These results are around ${resultsPlace()}`;
   else if (!state.loading && areaCapped()) text = `Showing the ${n} places nearest the centre`;
   else if (!state.loading && map && clusteredNow) text = 'Zoom in to see grouped places separately';
+  else if (!state.loading && hidden) text += `, ${hidden} hidden by your rating filter`;
   // "More" extends the current results outward, so only offer it while looking at them.
   const more = state.query && !state.loading && !away && state.page > 0 && state.page < state.totalPages;
   const moreLabel = state.query?.label === AREA_LABEL ? 'More places'
