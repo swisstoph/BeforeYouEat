@@ -1,11 +1,11 @@
 {
  "started": "2026-10-18",
- "updated": "2026-11-30",
- "version": "202611301459",
+ "updated": "2026-12-07",
+ "version": "202612071443",
  "source": "Food Standards Agency open data (Open Government Licence v3.0), recorded weekly",
  "stats": {
-  "places": 509658,
-  "with_history": 29081
+  "places": 509376,
+  "with_history": 33746
  },
  "districts": [
   "A29",
